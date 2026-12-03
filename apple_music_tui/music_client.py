@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal, TypedDict
+from typing import TypedDict
+
+from apple_music_tui.providers.base import OutputDevice, RepeatMode
 
 _log = logging.getLogger(__name__)
 
@@ -25,11 +27,7 @@ def _escape(text: str) -> str:
     )
 
 
-class AirPlayDevice(TypedDict):
-    name: str
-    kind: str
-    selected: bool
-    index: int  # 1-based AppleScript index for disambiguation
+AirPlayDevice = OutputDevice  # index is the 1-based AppleScript index
 
 
 class MusicState(TypedDict):
@@ -205,6 +203,9 @@ end tell"""
     async def play_pause(self) -> None:
         await self._run('tell application "Music" to playpause')
 
+    async def pause(self) -> None:
+        await self._run('tell application "Music" to pause')
+
     async def next_track(self) -> None:
         await self._run('tell application "Music" to next track')
 
@@ -215,7 +216,7 @@ end tell"""
         val = "true" if enabled else "false"
         await self._run(f'tell application "Music" to set shuffle enabled to {val}')
 
-    async def set_repeat(self, mode: Literal["off", "one", "all"]) -> None:
+    async def set_repeat(self, mode: RepeatMode) -> None:
         await self._run(f'tell application "Music" to set song repeat to {mode}')
 
     async def set_position(self, seconds: float) -> None:

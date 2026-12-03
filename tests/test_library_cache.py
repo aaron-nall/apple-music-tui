@@ -3,16 +3,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from pathlib import Path
-
-import pytest
 
 from apple_music_tui.library_cache import LibraryCache
-
-
-@pytest.fixture
-def cache(tmp_path: Path) -> LibraryCache:
-    return LibraryCache(db_path=tmp_path / "test.db")
 
 
 def _sample_tracks() -> list[dict]:
