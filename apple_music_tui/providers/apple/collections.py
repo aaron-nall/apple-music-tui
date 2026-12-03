@@ -92,6 +92,7 @@ class AlbumsCollection:
         if self._cache is None or self._cache.is_empty():
             return []
         albums = self._cache.get_albums()
+        self._last_children = ("", [])  # library changed; don't reuse stale tracks
         self._artists_by_album = {}
         for album, artist in albums:
             self._artists_by_album.setdefault(album, []).append(artist)
@@ -110,21 +111,24 @@ class AlbumsCollection:
         return sorted(items, key=lambda item: split_album_key(item.key)[part].lower())
 
     async def children(self, key: str) -> list[str]:
-        """Track names on the album, in track-number order."""
-        tracks = await self.backend.album_tracks(*split_album_key(key))
-        self._last_children = (key, tracks)
-        return tracks
+        """Track names on the album, in track-number order.
+
+        The last album's list is reused, since playing an album and then
+        expanding it ask for the same tracks back to back.
+        """
+        last_key, tracks = self._last_children
+        if last_key != key:
+            tracks = await self.backend.album_tracks(*split_album_key(key))
+            self._last_children = (key, tracks)
+        return list(tracks)
 
     async def play(self, key: str, child_index: int | None = None) -> None:
         """Play the album from the top, or from one track."""
         album, artist = split_album_key(key)
         if child_index is None:
-            await self.backend.play_album(album, artist)
-            return
-        last_key, tracks = self._last_children
-        if last_key != key:
-            tracks = await self.children(key)
-        await self.backend.play_album_track(album, child_index, tracks, artist)
+            self._last_children = (key, await self.backend.play_album(album, artist))
+        else:
+            await self.backend.play_album_track(album, child_index, await self.children(key), artist)
 
     def locate(self, state: PlayerState) -> str | None:
         """The listed album the current track belongs to.

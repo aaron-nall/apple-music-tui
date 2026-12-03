@@ -23,8 +23,12 @@ Python 3.11+ TUI application built on [Textual](https://github.com/Textualize/te
 
 ### Core modules
 
-- **`app.py`** — `AppleMusicApp(App)`: root of the Textual app. Owns the 1-second polling loop (`_poll_state`), keyboard bindings, album continuation logic, and synchronized lyrics orchestration.
-- **`music_client.py`** — `MusicClient`: async wrapper around osascript. Every player action (play/pause, next/prev, seek, volume, playlist control) goes through here.
+- **`app.py`** — `AppleMusicApp(App)`: root of the Textual app. Owns the 1-second polling loop (`_poll_state`), keyboard bindings, and synchronized lyrics orchestration. Talks to music sources **only** through `providers/base.py` interfaces and `providers/registry.py` — never import a concrete provider or `music_client` from `app.py` or `widgets/` (a test enforces this).
+- **`providers/`** — pluggable music sources:
+  - `base.py` — `PlaybackBackend` (transport + `get_state()` snapshot), `Collection` (one browser tab: list/arrange/children/play/locate), `Provider` (backend + collections + start/sync/aclose), `Capabilities` flags, and the normalized `PlayerState`.
+  - `registry.py` — `ProviderRegistry` (tab order, active backend, switching stops the previous backend); `build_default_registry()` is the only place naming concrete providers.
+  - `apple/` — one provider, one osascript backend (owns album/playlist continuation), two collections (playlists, albums).
+- **`music_client.py`** — `MusicClient`: async wrapper around osascript, used by the Apple provider.
 - **`library_cache.py`** — `LibraryCache`: SQLite cache (30-day TTL) for albums, tracks, playlists, and fetched lyrics. Reduces repeated osascript calls for static library data.
 - **`lyrics.py`** — Fetches time-synced lyrics from lrclib.net, parses LRC format, and detects "gaps" (long silences between lyric lines).
 - **`config.py`** — `AppConfig` (Pydantic Settings): persists user preferences (theme) to `~/.config/apple-music-tui/config.json`.
@@ -38,15 +42,16 @@ Each widget is a self-contained Textual component mounted by `app.py`:
 |---|---|
 | `now_playing.py` | Scrolling marquee for track/artist/album |
 | `controls.py` | Play/pause, shuffle/repeat toggles, clickable volume bar |
-| `playlist_browser.py` | Tabbed browser for playlists and albums with expandable rows |
+| `browser.py` | Tabbed browser, one tab per registered collection, with expandable rows |
 | `lyrics_overlay.py` | Full-screen overlay with synchronized lyrics; click a line to seek |
 | `airplay_picker.py` | AirPlay device selection overlay |
 | `status_bar.py` | Status display bar |
 
 ### Key patterns
 
-- **State polling**: `app.py` polls Apple Music every second. Widget updates flow from this poll — don't implement separate polling inside widgets.
+- **State polling**: `app.py` polls the registry's active backend every second (`backend.get_state()`). Widget updates flow from this poll — don't implement separate polling inside widgets. Per-tick provider work (e.g. continuation) belongs in the backend's `get_state()`.
+- **Capabilities**: each `PlayerState` carries `Capabilities`; widgets and actions show/hide/no-op controls from these flags instead of checking which provider is active.
 - **Reactive properties**: Textual's `reactive` is used for data binding between app state and widget display.
-- **Album continuation**: `app.py` implements logic to auto-advance through album tracks when the current track ends — this lives entirely in the poll loop.
+- **Album continuation**: `providers/apple/backend.py` auto-advances through album/playlist tracks when the current track ends, driven from `get_state()` (i.e. the app's poll loop).
 - **Lyrics sync**: after fetching from lrclib.net (with library cache), lyrics lines are matched to the current playback position in the poll loop; gap lines are animated.
 - **osascript calls are async**: all `MusicClient` methods are `async def` and should be awaited; they shell out to `osascript` under the hood.

@@ -4,43 +4,28 @@ import logging
 import sys
 
 from apple_music_tui.app import AppleMusicApp
+from apple_music_tui.config import load_config
 from apple_music_tui.library_cache import LibraryCache
-from apple_music_tui.music_client import MusicClient
+from apple_music_tui.providers.registry import build_default_registry
 
 _log = logging.getLogger(__name__)
 
 
 async def _run_update_cache() -> None:
     cache = LibraryCache()
-    client = MusicClient()
+    registry = build_default_registry(load_config(), cache)
     try:
-        print("Fetching tracks from Apple Music library...")
-        tracks = await client.get_all_tracks()
-        if not tracks:
-            print("  Warning: no tracks returned — is Apple Music running with a loaded library?", file=sys.stderr)
-        else:
-            print(f"  Fetched {len(tracks)} tracks")
-            cache.replace_all(tracks)
-            albums = cache.get_albums()
-            print(f"  Cached {len(albums)} albums")
-
-        print("Fetching playlists...")
-        playlist_names = await client.get_playlists()
-        print(f"  Found {len(playlist_names)} playlists")
-        if playlist_names:
-            track_lists = await asyncio.gather(
-                *[client.get_playlist_tracks(name) for name in playlist_names]
-            )
-            playlists = dict(zip(playlist_names, track_lists))
-            cache.replace_playlists(playlists)
-            print(f"  Cached {len(playlists)} playlists")
-
+        for provider in registry.providers:
+            print(f"Updating {provider.name}...")
+            await provider.start()
+            await provider.sync(force=True, progress=lambda msg: print(f"  {msg}"))
         print("Cache update complete.")
     except Exception:
         _log.exception("Cache update failed")
         print("Error: cache update failed. Check logs for details.", file=sys.stderr)
         sys.exit(1)
     finally:
+        await registry.aclose()
         cache.close()
 
 

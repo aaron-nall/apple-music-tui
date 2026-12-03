@@ -9,6 +9,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Button, Label
 
+from apple_music_tui.providers.base import Capabilities
 from apple_music_tui.widgets.airplay_picker import AirPlayPicker
 from apple_music_tui.widgets.vu_meter import VUMeter
 
@@ -142,6 +143,8 @@ class Controls(Widget):
     shuffle: reactive[bool] = reactive(False)
     repeat_mode: reactive[str] = reactive("off")
     volume: reactive[int] = reactive(50)
+    # Show every control until the first snapshot says otherwise.
+    capabilities: reactive[Capabilities] = reactive(Capabilities.full())
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="control-row"):
@@ -177,3 +180,14 @@ class Controls(Widget):
 
     def watch_volume(self) -> None:
         self.query_one(VolumeBar).volume = self.volume
+
+    def watch_capabilities(self) -> None:
+        caps = self.capabilities
+        self.query_one(AirPlayPicker).display = caps.supports_airplay
+        for btn_id, shown in (
+            ("#btn-shuffle", caps.supports_shuffle_repeat),
+            ("#btn-repeat", caps.supports_shuffle_repeat),
+            ("#btn-prev", caps.can_skip),
+            ("#btn-next", caps.can_skip),
+        ):
+            self.query_one(btn_id, Button).display = shown

@@ -10,6 +10,8 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Label, ProgressBar
 
+from apple_music_tui.providers.base import Capabilities
+
 
 class ScrollingLabel(Widget):
     """A label that horizontally marquee-scrolls its text only when it overflows."""
@@ -128,7 +130,9 @@ class NowPlaying(Widget):
     position: reactive[float] = reactive(0.0)
     duration: reactive[float] = reactive(0.0)
     state: reactive[str] = reactive("stopped")
-    running: reactive[bool] = reactive(True)
+    available: reactive[bool] = reactive(True)
+    message: reactive[str] = reactive("")  # shown when not available
+    capabilities: reactive[Capabilities] = reactive(Capabilities.full())
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="track-row"):
@@ -159,12 +163,18 @@ class NowPlaying(Widget):
     def watch_duration(self) -> None:
         self._update_time()
 
-    def watch_running(self) -> None:
+    def watch_available(self) -> None:
         self._update_display()
 
+    def watch_message(self) -> None:
+        self._update_display()
+
+    def watch_capabilities(self) -> None:
+        self._update_time()
+
     def _update_display(self) -> None:
-        if not self.running:
-            self.query_one("#track-name", ScrollingLabel).text = "Apple Music is not running"
+        if not self.available:
+            self.query_one("#track-name", ScrollingLabel).text = self.message
             self.query_one("#artist-name", ScrollingLabel).text = ""
             self.query_one("#album-name", ScrollingLabel).text = ""
             return
@@ -178,7 +188,10 @@ class NowPlaying(Widget):
         self.query_one("#album-name", ScrollingLabel).text = self.album
 
     def _update_time(self) -> None:
-        if self.duration > 0:
+        if self.capabilities.is_live:
+            self.query_one("#time-display", Label).update("[\u25cf LIVE]")
+            self.query_one("#progress-bar", ProgressBar).update(progress=0)
+        elif self.duration > 0:
             pos_str = self._fmt_time(self.position)
             dur_str = self._fmt_time(self.duration)
             self.query_one("#time-display", Label).update(f"[{pos_str} / {dur_str}]")
@@ -192,7 +205,7 @@ class NowPlaying(Widget):
         """Click-to-seek on the progress bar area only."""
         bar = self.query_one("#progress-bar", ProgressBar)
         bar_region = bar.region
-        if bar_region and self.duration > 0:
+        if bar_region and self.capabilities.can_seek and self.duration > 0:
             # Only respond to clicks within the progress bar's region
             if not (bar_region.y <= event.screen_y < bar_region.y + bar_region.height):
                 return

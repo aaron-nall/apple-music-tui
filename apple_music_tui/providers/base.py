@@ -26,10 +26,10 @@ class Capabilities:
 
     Attributes:
         can_seek: Position can be changed (progress-bar click, lyric click).
-        has_duration: Items have a known length, so a progress bar and time
-            display make sense.
-        has_track_list: What's playing belongs to a list of tracks (so the
-            browser highlights the current track row).
+        has_duration: Items have a known length, so the position is
+            interpolated between polls and shown with a progress bar.
+        has_track_list: What's playing belongs to an expandable list of
+            tracks, so the browser auto-expands the playing item.
         supports_shuffle_repeat: Shuffle and repeat toggles apply.
         supports_lyrics: Lyrics lookup is meaningful for what is playing.
         supports_airplay: Output can be routed to AirPlay devices.
@@ -46,6 +46,14 @@ class Capabilities:
     supports_airplay: bool = False
     is_live: bool = False
     can_skip: bool = False
+
+    @classmethod
+    def full(cls) -> Capabilities:
+        """Everything a seekable, skippable track player supports (not live)."""
+        return cls(
+            can_seek=True, has_duration=True, has_track_list=True, supports_shuffle_repeat=True,
+            supports_lyrics=True, supports_airplay=True, is_live=False, can_skip=True,
+        )
 
 
 @dataclass(frozen=True, slots=True)

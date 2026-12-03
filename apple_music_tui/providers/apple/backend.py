@@ -14,16 +14,7 @@ _log = logging.getLogger(__name__)
 QueueKind = Literal["", "album", "playlist"]
 KEY_SEP = "\x1f"  # unit separator: can't appear in album/artist names
 
-APPLE_CAPABILITIES = Capabilities(
-    can_seek=True,
-    has_duration=True,
-    has_track_list=True,
-    supports_shuffle_repeat=True,
-    supports_lyrics=True,
-    supports_airplay=True,
-    is_live=False,
-    can_skip=True,
-)
+APPLE_CAPABILITIES = Capabilities.full()
 
 
 def album_key(album: str, artist: str) -> str:
@@ -94,10 +85,16 @@ class AppleMusicBackend:
         await self.client.play_playlist_track(name, track_index)
         self.set_queue("playlist", name, await self.playlist_tracks(name), track_index - 1)
 
-    async def play_album(self, name: str, artist: str = "") -> None:
-        """Play an album from its first track and queue the rest."""
+    async def play_album(self, name: str, artist: str = "") -> list[str]:
+        """Play an album from its first track and queue the rest.
+
+        Returns:
+            The album's track names (the queue).
+        """
         await self.client.play_album(name, artist)
-        self.set_queue("album", name, await self.album_tracks(name, artist), 0, artist)
+        tracks = await self.album_tracks(name, artist)
+        self.set_queue("album", name, tracks, 0, artist)
+        return tracks
 
     async def play_album_track(self, name: str, track_index: int, tracks: list[str], artist: str = "") -> None:
         """Play the 1-based ``track_index`` of an album and queue the rest.
