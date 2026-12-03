@@ -53,6 +53,7 @@ Each widget is a self-contained Textual component mounted by `app.py`:
 - **State polling**: `app.py` polls the registry's active backend every second (`backend.get_state()`). Widget updates flow from this poll — don't implement separate polling inside widgets. Per-tick provider work (e.g. continuation) belongs in the backend's `get_state()`.
 - **Capabilities**: each `PlayerState` carries `Capabilities`; widgets and actions show/hide/no-op controls from these flags instead of checking which provider is active.
 - **Reactive properties**: Textual's `reactive` is used for data binding between app state and widget display.
+- **Shutdown race**: Textual sets `App.is_running` False before removing widgets, but in-flight awaits (osascript, network) still resume. In `app.py`, check `self.is_running` after an await before touching widgets.
 - **Album continuation**: `providers/apple/backend.py` auto-advances through album/playlist tracks when the current track ends, driven from `get_state()` (i.e. the app's poll loop).
 - **Lyrics sync**: after fetching from lrclib.net (with library cache), lyrics lines are matched to the current playback position in the poll loop; gap lines are animated.
 - **osascript calls are async**: all `MusicClient` methods are `async def` and should be awaited; they shell out to `osascript` under the hood.

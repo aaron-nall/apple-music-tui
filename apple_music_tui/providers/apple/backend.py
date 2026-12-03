@@ -211,6 +211,7 @@ class AppleMusicBackend:
             title=raw["track"],
             artist=raw["artist"],
             context=raw["album"],
+            album=raw["album"],
             position=raw["position"],
             duration=raw["duration"] or None,
             volume=raw["volume"],

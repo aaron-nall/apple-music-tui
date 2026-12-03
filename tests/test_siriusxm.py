@@ -302,18 +302,22 @@ async def test_backend_plays_channel_and_reports_now_playing(backend: SiriusXMBa
     state = await backend.get_state()
     assert (state.title, state.artist) == ("Baba O'Riley", "The Who")  # ...and lands on a later tick
     assert state.source == "c26" and state.duration is None
+    assert state.album == ""  # the channel is display context, never the album
     caps = state.capabilities
-    assert caps.is_live and not (caps.can_seek or caps.can_skip or caps.supports_airplay or caps.supports_lyrics)
+    assert caps.is_live and not (caps.can_seek or caps.can_skip or caps.supports_airplay or caps.has_duration)
+    assert caps.supports_lyrics  # a song with artist + title: lyrics can be looked up
 
 
 async def test_backend_commercial_and_show_fallback(backend: SiriusXMBackend) -> None:
     backend.api.now = {"c26": NowPlaying(is_ad=True, title="Car Ad"), "c2": NowPlaying(show="Morning Show")}
     await backend.play_channel(CHANNELS[0])
     await backend.get_state(); await asyncio.sleep(0)
-    assert (await backend.get_state()).title == "Commercial break"
+    state = await backend.get_state()
+    assert state.title == "Commercial break" and not state.capabilities.supports_lyrics
     await backend.play_channel(CHANNELS[1])
     await backend.get_state(); await asyncio.sleep(0)
-    assert (await backend.get_state()).title == "Morning Show"
+    state = await backend.get_state()
+    assert state.title == "Morning Show" and not state.capabilities.supports_lyrics
 
 
 async def test_backend_pause_then_resume_rejoins_live(backend: SiriusXMBackend, spawner) -> None:

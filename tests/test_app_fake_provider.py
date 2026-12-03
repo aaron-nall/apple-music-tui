@@ -19,6 +19,7 @@ from apple_music_tui.providers.base import BrowseItem, Capabilities, OutputDevic
 from apple_music_tui.providers.registry import ProviderRegistry
 from apple_music_tui.widgets.airplay_picker import AirPlayPicker
 from apple_music_tui.widgets.browser import Browser
+from apple_music_tui.widgets.lyrics_overlay import LyricsOverlay
 from apple_music_tui.widgets.now_playing import NowPlaying, ScrollingLabel
 
 LIVE = Capabilities(is_live=True)
@@ -186,6 +187,39 @@ async def test_switching_provider_stops_previous_and_adapts_controls(setup) -> N
         assert radio_backend.calls == [("play_pause",)]
         await pilot.press("y")
         assert not app._lyrics_visible
+
+
+async def test_lyrics_on_live_source_use_album_not_channel(setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, registry, _books, _radio, _tracks, radio_backend = setup
+    calls: list[tuple] = []
+
+    def fake_fetch(track, artist, album, duration):
+        calls.append((track, artist, album, duration))
+        return {"synced_lyrics": "[00:01.00] line one\n[00:05.00] line two", "plain_lyrics": None}
+
+    monkeypatch.setattr(app_mod, "fetch_lyrics", fake_fetch)
+    async with app.run_test() as pilot:
+        registry.active_backend = radio_backend
+        radio_backend.state = replace(
+            radio_backend.state, status="playing", title="Song", artist="Band", context="Station 2",
+            capabilities=replace(LIVE, supports_lyrics=True),
+        )
+        await app._poll_state()
+        await pilot.press("y")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert calls == [("Song", "Band", "", 0.0)]
+        overlay = app.query_one(LyricsOverlay)
+        lines = [str(l.renderable) for l in overlay.query(".lyrics-line")]
+        assert lines == ["line one", "line two"]  # synced lyrics shown as plain: no position to follow
+
+        # An ad comes on while the overlay is open: no lookup, just "no lyrics".
+        radio_backend.state = replace(radio_backend.state, title="Commercial break", artist="", capabilities=LIVE)
+        await app._poll_state()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert len(calls) == 1
+        assert [str(l.renderable) for l in overlay.query(".lyrics-status")] == ["No lyrics available"]
 
 
 async def test_unavailable_backend_shows_its_message(setup) -> None:

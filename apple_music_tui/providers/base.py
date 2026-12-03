@@ -68,7 +68,9 @@ class PlayerState:
         status: Transport status.
         title: Track or song title.
         artist: Track artist.
-        context: Album for tracks, channel name for radio.
+        context: Second display line: album for tracks, channel name for radio.
+        album: Album of the current track, or "" if unknown. Used for lyrics
+            lookup and caching, so it must never hold a channel name.
         position: Seconds into the current item.
         duration: Length in seconds, or None when unknown or live.
         volume: Output volume, 0-100.
@@ -88,6 +90,7 @@ class PlayerState:
     title: str = ""
     artist: str = ""
     context: str = ""
+    album: str = ""
     position: float = 0.0
     duration: float | None = None
     volume: int = 50

@@ -202,6 +202,10 @@ class AppleMusicApp(App):
         self._alert("poll_state start")
         try:
             state = await backend.get_state()
+            # Every await here can resume after shutdown began (is_running goes
+            # False before widgets are removed); never write to widgets then.
+            if not self.is_running:
+                return
             self._last_state = state
             self._last_poll = time.monotonic()
             caps = state.capabilities
@@ -225,7 +229,7 @@ class AppleMusicApp(App):
             ctrl.volume = state.volume
 
             # Refresh lyrics if track changed while overlay is open
-            if self._lyrics_visible and not self._lyrics_loading and caps.supports_lyrics:
+            if self._lyrics_visible and not self._lyrics_loading:
                 if state.title != self._lyrics_track or state.artist != self._lyrics_artist:
                     self._lyrics_current_line = -1
                     self.run_worker(self._load_lyrics(), group="lyrics")
@@ -260,7 +264,9 @@ class AppleMusicApp(App):
             await self._expand(collection, located)
 
     async def _expand(self, collection: Collection, key: str) -> None:
-        self.query_one(Browser).expand(collection.id, key, await collection.children(key))
+        children = await collection.children(key)
+        if self.is_running:
+            self.query_one(Browser).expand(collection.id, key, children)
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
         # The browser has already switched tabs; re-mark now-playing without
@@ -270,7 +276,7 @@ class AppleMusicApp(App):
 
     def _interpolate_position(self) -> None:
         state = self._last_state
-        if state is None or not state.playing or not state.capabilities.has_duration:
+        if not self.is_running or state is None or not state.playing or not state.capabilities.has_duration:
             return
         elapsed = time.monotonic() - self._last_poll
         interpolated = state.position + elapsed
@@ -312,7 +318,7 @@ class AppleMusicApp(App):
         items = await self.registry.collection(collection_id).load_items()
         # Don't clobber a good (cached) list with an empty result from a
         # transient failure; only update when we actually got items.
-        if items:
+        if items and self.is_running:
             self.query_one(Browser).set_items(collection_id, items)
         self._alert(f"{collection_id}: {len(items)} live items")
 
@@ -323,6 +329,8 @@ class AppleMusicApp(App):
             await provider.start()
         except Exception:
             _log.exception("Provider %s failed to start", provider.id)
+        if not self.is_running:
+            return
         browser = self.query_one(Browser)
         for collection, old_message in zip(provider.collections, before):
             if collection.status_message != old_message:
@@ -331,6 +339,8 @@ class AppleMusicApp(App):
         await self._sync_provider(provider)
 
     def _on_collection_updated(self, collection_id: str) -> None:
+        if not self.is_running:
+            return
         collection = self.registry.collection(collection_id)
         self.query_one(Browser).set_items(collection_id, collection.cached_items())
 
@@ -495,13 +505,17 @@ class AppleMusicApp(App):
         state = self._last_state
         if not state or not state.title:
             return
-        track, artist, album = state.title, state.artist, state.context
+        track, artist, album = state.title, state.artist, state.album
         duration = state.duration or 0.0
 
         self._lyrics_track = track
         self._lyrics_artist = artist
-        self._lyrics_loading = True
         overlay = self.query_one(LyricsOverlay)
+        if not state.capabilities.supports_lyrics:
+            # e.g. live radio moved from a song to an ad or talk segment
+            await self._show_no_lyrics(overlay, track, artist)
+            return
+        self._lyrics_loading = True
         await overlay.show_loading(track, artist)
 
         try:
@@ -527,6 +541,11 @@ class AppleMusicApp(App):
                         None, self._cache.store_lyrics, track, artist, album, synced, plain
                     )
 
+            if synced and not state.capabilities.has_duration:
+                # No position to follow along with: show synced lyrics as plain text.
+                plain = plain or "\n".join(text for _, text in parse_lrc(synced))
+                synced = None
+
             if synced:
                 self._parsed_lyrics = insert_gap_lines(parse_lrc(synced))
                 self._lyrics_synced = True
@@ -548,6 +567,8 @@ class AppleMusicApp(App):
                 await self._show_no_lyrics(overlay, track, artist)
                 return
 
+            if not self.is_running:
+                return
             await overlay.set_lyrics(track, artist, lines, gap_indices=self._gap_lines)
             self._lyrics_current_line = -1
         except TransientLyricsError:

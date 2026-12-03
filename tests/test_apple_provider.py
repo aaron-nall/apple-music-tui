@@ -63,7 +63,7 @@ async def test_get_state_normalizes_raw_state(provider: AppleMusicProvider) -> N
         shuffle=True, repeat="all",
     )
     state = await provider.backend.get_state()
-    assert (state.title, state.artist, state.context) == ("Song", "Art", "Alb")
+    assert (state.title, state.artist, state.context, state.album) == ("Song", "Art", "Alb", "Alb")
     assert state.playing and state.available and state.shuffle and state.repeat == "all"
     assert state.duration is None  # 0 means unknown (e.g. a radio station)
     assert state.track_index == 3

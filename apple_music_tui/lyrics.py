@@ -147,22 +147,25 @@ def fetch_lyrics(track: str, artist: str, album: str, duration: float) -> dict:
     tolerates slight metadata differences between Apple Music and lrclib.
     Strips common Apple Music suffixes like (Remastered) before retrying.
 
+    lrclib's exact endpoint requires a duration, so when it's unknown (e.g.
+    live radio, which only has artist + title) only the search is tried.
+
     Returns _EMPTY when lrclib confirms it has no lyrics for the track. Raises
     TransientLyricsError if the service is unreachable, so the caller can retry
     later instead of caching the failure as a permanent miss.
     """
-    result = _get_exact(track, artist, album, duration)
-    if result:
-        return result
-
-    # Retry exact match with normalized names (strips Remastered, Deluxe, etc.)
     clean_track = _normalize(track)
     clean_album = _normalize(album)
-    if clean_track != track or clean_album != album:
-        result = _get_exact(clean_track, artist, clean_album, duration)
+    if duration > 0:
+        result = _get_exact(track, artist, album, duration)
         if result:
-            _log.debug("lrclib.net: hit after normalizing %r -> %r", track, clean_track)
             return result
+        # Retry exact match with normalized names (strips Remastered, Deluxe, etc.)
+        if clean_track != track or clean_album != album:
+            result = _get_exact(clean_track, artist, clean_album, duration)
+            if result:
+                _log.debug("lrclib.net: hit after normalizing %r -> %r", track, clean_track)
+                return result
 
     result = _search_fallback(clean_track, artist, duration)
     if result:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 
 from apple_music_tui.providers.base import Capabilities, OutputDevice, PlayerState, RepeatMode
 from apple_music_tui.providers.siriusxm.api import Channel, NowPlaying, SxmApi
@@ -12,6 +13,9 @@ from apple_music_tui.providers.siriusxm.player import MPV_MISSING, MpvPlayer, Pl
 _log = logging.getLogger(__name__)
 
 SXM_CAPABILITIES = Capabilities(is_live=True)
+# While a song (not an ad or talk segment) is on, its lyrics can be looked up by
+# artist + title. There's no position within the song, so they can't follow along.
+SXM_SONG_CAPABILITIES = replace(SXM_CAPABILITIES, supports_lyrics=True)
 NOW_PLAYING_TTL = 20.0  # seconds between now-playing feed refreshes
 
 
@@ -77,12 +81,13 @@ class SiriusXMBackend:
         if status == "playing":
             self._maybe_refresh_now_playing()
         now = self._now_playing.get(channel.id, NowPlaying())
+        is_song = bool(now.title and now.artist and not now.is_ad)
         if now.is_ad:
             title, artist = "Commercial break", ""
         else:
             title, artist = now.title or now.show or channel.name, now.artist
         return PlayerState(
-            capabilities=SXM_CAPABILITIES,
+            capabilities=SXM_SONG_CAPABILITIES if is_song else SXM_CAPABILITIES,
             available=not self._error,
             message=self._error,
             status=status,

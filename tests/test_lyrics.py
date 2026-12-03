@@ -130,6 +130,18 @@ class TestFetchLyrics:
         result = fetch_lyrics("Song", "Artist", "Album", 180)
         assert result["synced_lyrics"] == "best match"
 
+    def test_unknown_duration_goes_straight_to_search(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[str] = []
+
+        def fake(url: str, timeout: float):
+            calls.append(url)
+            return [{"syncedLyrics": "[00:01.00] hi", "duration": 200}]
+
+        monkeypatch.setattr(lyrics_mod, "_request_json", fake)
+        result = fetch_lyrics("Song (Remastered)", "Artist", "", 0)
+        assert result["synced_lyrics"] == "[00:01.00] hi"
+        assert len(calls) == 1 and "/api/search?" in calls[0]
+
     def test_total_miss_returns_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(lyrics_mod, "_request_json", lambda url, timeout: None)
         result = fetch_lyrics("Song", "Artist", "Album", 180)
