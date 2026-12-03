@@ -112,8 +112,11 @@ def build_default_registry(config: AppConfig, cache: LibraryCache | None) -> Pro
         cache: Shared library cache, or None if it couldn't be opened.
 
     Returns:
-        A registry with Apple Music first.
+        A registry with Apple Music first, then SiriusXM if credentials are
+        configured (otherwise SiriusXM doesn't appear at all).
     """
     from apple_music_tui.providers.apple import AppleMusicProvider
+    from apple_music_tui.providers.siriusxm import SiriusXMProvider
 
-    return ProviderRegistry([AppleMusicProvider(cache)])
+    providers = (cls.from_config(config, cache) for cls in (AppleMusicProvider, SiriusXMProvider))
+    return ProviderRegistry(p for p in providers if p is not None)

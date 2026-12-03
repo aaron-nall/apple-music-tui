@@ -19,7 +19,7 @@ poetry run pytest -v                          # verbose
 
 ## Architecture
 
-Python 3.11+ TUI application built on [Textual](https://github.com/Textualize/textual). Controls Apple Music on macOS via osascript/AppleScript. No Apple Music API — all communication goes through `osascript` subprocess calls.
+Python 3.12+ TUI application built on [Textual](https://github.com/Textualize/textual). Controls Apple Music on macOS via osascript/AppleScript. No Apple Music API — all communication goes through `osascript` subprocess calls.
 
 ### Core modules
 
@@ -28,10 +28,11 @@ Python 3.11+ TUI application built on [Textual](https://github.com/Textualize/te
   - `base.py` — `PlaybackBackend` (transport + `get_state()` snapshot), `Collection` (one browser tab: list/arrange/children/play/locate), `Provider` (backend + collections + start/sync/aclose), `Capabilities` flags, and the normalized `PlayerState`.
   - `registry.py` — `ProviderRegistry` (tab order, active backend, switching stops the previous backend); `build_default_registry()` is the only place naming concrete providers.
   - `apple/` — one provider, one osascript backend (owns album/playlist continuation), two collections (playlists, albums).
+  - `siriusxm/` — live radio. `api.py` is the only module importing `aiosxm` (unofficial API, pinned) and mounts its HLS proxy on a random localhost port (the proxy adds auth headers and refreshes tokens/signed URLs). `player.py` drives `mpv` over JSON IPC on an inherited socketpair, so mpv exits whenever the app does (even on SIGKILL). `credentials.py` decrypts the gpg file named by `siriusxm_credentials_file` (line 1 username, line 2 password); never log or display its contents. Registered only when that config key is set. Requires `mpv` (`brew install mpv`).
 - **`music_client.py`** — `MusicClient`: async wrapper around osascript, used by the Apple provider.
-- **`library_cache.py`** — `LibraryCache`: SQLite cache (30-day TTL) for albums, tracks, playlists, and fetched lyrics. Reduces repeated osascript calls for static library data.
+- **`library_cache.py`** — `LibraryCache`: SQLite cache (30-day TTL) for albums, tracks, playlists, and fetched lyrics, plus a generic `collection_items` table for provider lists (SiriusXM channels, 24h refresh TTL).
 - **`lyrics.py`** — Fetches time-synced lyrics from lrclib.net, parses LRC format, and detects "gaps" (long silences between lyric lines).
-- **`config.py`** — `AppConfig` (Pydantic Settings): persists user preferences (theme) to `~/.config/apple-music-tui/config.json`.
+- **`config.py`** — `AppConfig` (Pydantic Settings): persists user preferences (theme, `siriusxm_credentials_file`) to `~/.config/apple-music-tui/config.json`.
 - **`themes.py`** — Custom Textual themes: `amber-terminal` and `green-terminal` (CRT phosphor styles).
 
 ### Widgets (`widgets/`)

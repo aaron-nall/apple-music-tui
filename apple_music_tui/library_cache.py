@@ -1,6 +1,7 @@
 """SQLite cache for Apple Music library metadata."""
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -44,12 +45,25 @@ CREATE TABLE IF NOT EXISTS lyrics (
     fetched_at TEXT NOT NULL,
     PRIMARY KEY (track_name, artist, album)
 );
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
 """
 
 
 def _as_utc(dt: datetime) -> datetime:
     """Treat timezone-naive stored timestamps as UTC so comparisons can't raise."""
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _expired(stored_iso: str, ttl: timedelta) -> bool:
+    """Whether a stored ISO timestamp is older than ttl (unparseable counts as expired)."""
+    try:
+        return datetime.now(timezone.utc) - _as_utc(datetime.fromisoformat(stored_iso)) > ttl
+    except ValueError:
+        return True
 
 
 class LibraryCache:
@@ -155,12 +169,7 @@ class LibraryCache:
         if row is None:
             return None
         synced, plain, fetched_at_str = row
-        try:
-            fetched_at = _as_utc(datetime.fromisoformat(fetched_at_str))
-            ttl = LYRICS_CACHE_TTL if (synced or plain) else LYRICS_MISS_TTL
-            if datetime.now(timezone.utc) - fetched_at > ttl:
-                return None
-        except ValueError:
+        if _expired(fetched_at_str, LYRICS_CACHE_TTL if (synced or plain) else LYRICS_MISS_TTL):
             return None
         return {"synced_lyrics": synced or None, "plain_lyrics": plain or None}
 
@@ -173,6 +182,37 @@ class LibraryCache:
                 "INSERT OR REPLACE INTO lyrics (track_name, artist, album, synced_lyrics, plain_lyrics, fetched_at)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
                 (track, artist, album, synced or "", plain or "", datetime.now(timezone.utc).isoformat()),
+            )
+
+    def get_collection_items(self, collection_id: str, ttl: timedelta) -> list[dict] | None:
+        """Return a provider collection's cached item payload, or None if absent or older than ttl."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload, fetched_at FROM collection_items WHERE collection_id = ?",
+                (collection_id,),
+            ).fetchone()
+        if row is None or _expired(row[1], ttl):
+            return None
+        try:
+            payload = json.loads(row[0])
+        except ValueError:
+            return None
+        return payload if isinstance(payload, list) else None
+
+    def collection_is_fresh(self, collection_id: str, ttl: timedelta) -> bool:
+        """Whether a collection was cached within ttl (reads only the timestamp)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT fetched_at FROM collection_items WHERE collection_id = ?", (collection_id,)
+            ).fetchone()
+        return row is not None and not _expired(row[0], ttl)
+
+    def store_collection_items(self, collection_id: str, items: list[dict]) -> None:
+        """Cache a provider collection's items (JSON-serializable dicts), replacing any previous set."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO collection_items (collection_id, payload, fetched_at) VALUES (?, ?, ?)",
+                (collection_id, json.dumps(items), datetime.now(timezone.utc).isoformat()),
             )
 
     def get_last_sync(self) -> datetime | None:

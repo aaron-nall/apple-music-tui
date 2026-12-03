@@ -13,6 +13,9 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 
 class AppConfig(BaseSettings):
     theme: str = "textual-dark"
+    # Path to a gpg-encrypted file: line 1 username, line 2 password. When
+    # unset, the SiriusXM provider isn't registered at all.
+    siriusxm_credentials_file: str | None = None
 
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
         env_prefix="APPLE_MUSIC_TUI_",

@@ -5,6 +5,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Callable
 
+from apple_music_tui.config import AppConfig
 from apple_music_tui.library_cache import LibraryCache
 from apple_music_tui.music_client import MusicClient
 from apple_music_tui.providers.apple.backend import AppleMusicBackend
@@ -32,6 +33,11 @@ class AppleMusicProvider:
         self.playlists = PlaylistsCollection(self.backend, cache)
         self.albums = AlbumsCollection(self.backend, cache)
         self.collections = (self.playlists, self.albums)
+
+    @classmethod
+    def from_config(cls, config: AppConfig, cache: LibraryCache | None) -> AppleMusicProvider:
+        """Apple Music is always available."""
+        return cls(cache)
 
     async def start(self) -> None:
         """Nothing to connect; Music.app is reached per call."""

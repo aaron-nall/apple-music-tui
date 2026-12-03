@@ -10,7 +10,8 @@ packages = [{include = "apple_music_tui"}]
 apple-music-tui = "apple_music_tui.main:main"
 
 [tool.poetry.dependencies]
-python = "^3.11"
+python = "^3.12"
+aiosxm = "0.3.1"  # unofficial SiriusXM API; pinned because upstream changes break it
 textual = "^1.0.0"
 pydantic-settings = ">=2.0"
 pyobjc-core = { version = ">=10.0", markers = "sys_platform == 'darwin'" }

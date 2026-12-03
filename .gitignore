@@ -6,3 +6,6 @@ dist/
 .pytest_cache/
 .claude/
 .DS_Store
+
+# SiriusXM credentials (gpg-encrypted, but still never commit them)
+siriusxm-auth
