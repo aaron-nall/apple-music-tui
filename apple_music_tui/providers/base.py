@@ -114,12 +114,20 @@ class BrowseItem:
         label: Display text.
         expandable: Whether selecting the row also expands it into tracks.
         header: Non-selectable group heading (e.g. a channel category).
+        name: Human-readable identity (e.g. what favorites are saved as);
+            defaults to ``label``. Set it when the label carries decoration
+            (e.g. a channel number) that shouldn't be part of the identity.
     """
 
     key: str
     label: str
     expandable: bool = True
     header: bool = False
+    name: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            object.__setattr__(self, "name", self.label)
 
 
 class OutputDevice(TypedDict):

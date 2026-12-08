@@ -404,6 +404,24 @@ async def test_channels_arrange_modes(channels: ChannelsCollection) -> None:
     assert all(i.header for i in grouped if i.label in ("Pop", "Rock"))
 
 
+async def test_favorite_channels_pin_by_name_and_drop_empty_categories(channels: ChannelsCollection) -> None:
+    from apple_music_tui.widgets.browser import Browser
+
+    items = await channels.load_items()
+    browser = Browser([channels], {channels.id: ["Hits 1", "Classic Vinyl"]})
+    tab = browser._tab(channels.id)
+    tab.items = items
+    tab.sort_idx = channels.sort_modes.index("category")
+
+    def shown(arranged):
+        return [(i.label if i.header else i.key) for i in arranged]
+
+    # Stored by name, not the "  2  Hits 1" label; "Pop" lost its only channel.
+    assert shown(browser._arranged(tab)) == ["★ Favorites", "c2", "c26", "Rock", "c9"]
+    tab.sort_idx = channels.sort_modes.index("number")
+    assert shown(browser._arranged(tab)) == ["★ Favorites", "c2", "c26", "All SiriusXM", "c9"]
+
+
 async def test_channels_play_and_locate(channels: ChannelsCollection, spawner) -> None:
     await channels.load_items()
     await channels.play("c9")

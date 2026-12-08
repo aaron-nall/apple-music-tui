@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from textual.app import ComposeResult
 from textual.events import Click
@@ -34,6 +34,7 @@ class _TabState:
     sort_idx: int = 0
     expanded_key: str | None = None
     children: list[str] = field(default_factory=list)
+    favorites: list[str] = field(default_factory=list)  # favorite names, in pin order
 
     @property
     def sort_mode(self) -> str:
@@ -102,15 +103,22 @@ class Browser(Widget):
     }
     """
 
-    def __init__(self, collections: Sequence[Collection], **kwargs) -> None:
+    def __init__(
+        self,
+        collections: Sequence[Collection],
+        favorites: Mapping[str, Sequence[str]] | None = None,
+        **kwargs,
+    ) -> None:
         """Create the browser.
 
         Args:
             collections: Collections to show, one tab each, in order.
+            favorites: Favorite item names per collection id, pinned to the top.
             **kwargs: Passed to :class:`Widget`.
         """
         super().__init__(**kwargs)
-        self._tabs: list[_TabState] = [_TabState(c) for c in collections]
+        favorites = favorites or {}
+        self._tabs: list[_TabState] = [_TabState(c, favorites=list(favorites.get(c.id, ()))) for c in collections]
         self._active: int = 0
         # Now-playing marker for the active tab: (located key, title, track index).
         self._now_playing: tuple[str | None, str | None, int | None] = (None, None, None)
@@ -151,7 +159,7 @@ class Browser(Widget):
         if new != self._active:
             self._active = new
             self._now_playing = (None, None, None)
-            self._rebuild_list()
+            self._rebuild_list(keep_cursor=False)
         self._update_sort_label()
 
     def _tab(self, collection_id: str) -> _TabState | None:
@@ -204,6 +212,37 @@ class Browser(Widget):
         if tab is not None and self._is_active(tab):
             self._rebuild_list()
 
+    def set_favorites(self, collection_id: str, names: Sequence[str]) -> None:
+        """Replace a collection's favorites (pinned to the top in this order).
+
+        Args:
+            collection_id: The collection.
+            names: Favorite names (see :attr:`BrowseItem.name`).
+        """
+        tab = self._tab(collection_id)
+        if tab is None or tab.favorites == list(names):
+            return
+        tab.favorites = list(names)
+        if self._is_active(tab):
+            self._rebuild_list()
+
+    def _cursor_row(self) -> _Row | None:
+        idx = self.query_one(ListView).index
+        return self._rows[idx] if idx is not None and idx < len(self._rows) else None
+
+    def highlighted_item(self) -> tuple[str, BrowseItem] | None:
+        """The item under the cursor (a track row counts as its album/playlist).
+
+        Returns:
+            (collection id, item), or None if the cursor isn't on an item.
+        """
+        row = self._cursor_row()
+        tab = self._active_tab
+        if tab is None or row is None or row.kind == "info":
+            return None
+        item = next((i for i in tab.items if i.key == row.key), None)
+        return (tab.collection.id, item) if item is not None else None
+
     def expand(self, collection_id: str, key: str, children: list[str]) -> None:
         """Show ``children`` under the item ``key``, collapsing any other."""
         tab = self._tab(collection_id)
@@ -229,8 +268,15 @@ class Browser(Widget):
 
     # --- rendering ---
 
-    def _rebuild_list(self) -> None:
+    def _row_index(self, key: str | None, child_index: int = 0) -> int | None:
+        """Index of the row for item ``key`` (or its track ``child_index``)."""
+        matches = [i for i, row in enumerate(self._rows) if row.kind != "info" and row.key == key]
+        return next((i for i in matches if self._rows[i].child_index == child_index), matches[0] if matches else None)
+
+    def _rebuild_list(self, *, keep_cursor: bool = True) -> None:
+        """Re-render the active tab, keeping the cursor on the same row if it's still listed."""
         lv = self.query_one(ListView)
+        cursor = self._cursor_row() if keep_cursor else None
         lv.clear()
         self._rows = []
         self._highlighted = None
@@ -243,15 +289,38 @@ class Browser(Widget):
         else:
             self._build_rows(tab)
         lv.extend(row.widget for row in self._rows)
-        expanded_row = next(
-            (i for i, row in enumerate(self._rows) if row.kind == "item" and row.key == tab.expanded_key), None
-        )
+        # Both after the refresh: until then the cleared rows are still children.
+        # The cursor goes first, so the scroll to the expanded item wins.
+        if cursor is not None and cursor.kind != "info":
+            cursor_row = self._row_index(cursor.key, cursor.child_index)
+            if cursor_row is not None:
+                self.call_after_refresh(setattr, lv, "index", cursor_row)
+        expanded_row = self._row_index(tab.expanded_key)
         if expanded_row is not None:
             self.call_after_refresh(lv.scroll_to, 0, expanded_row, animate=False)
         self._update_track_highlight()
 
+    def _arranged(self, tab: _TabState) -> list[BrowseItem]:
+        """The collection's arrangement, with favorites moved to a section on top."""
+        arranged = tab.collection.arrange(tab.items, tab.sort_mode)
+        by_name = {item.name: item for item in arranged if not item.header}
+        pinned = [by_name[name] for name in dict.fromkeys(tab.favorites) if name in by_name]
+        if not pinned:
+            return arranged
+        pinned_keys = {item.key for item in pinned}
+        rest = [item for item in arranged if item.key not in pinned_keys]
+        # Drop group headers left with no items under them.
+        rest = [
+            item for i, item in enumerate(rest)
+            if not item.header or (i + 1 < len(rest) and not rest[i + 1].header)
+        ]
+        favorites_header = BrowseItem(key="", label="★ Favorites", expandable=False, header=True)
+        if rest and not rest[0].header:
+            rest.insert(0, BrowseItem(key="", label=f"All {tab.collection.title}", expandable=False, header=True))
+        return [favorites_header, *pinned, *rest]
+
     def _build_rows(self, tab: _TabState) -> None:
-        for item in tab.collection.arrange(tab.items, tab.sort_mode):
+        for item in self._arranged(tab):
             if item.header:
                 self._rows.append(_Row(ListItem(Label(item.label), classes="group-header", disabled=True), "info"))
                 continue
@@ -284,11 +353,10 @@ class Browser(Widget):
         self._highlighted = new
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
-        idx = self.query_one(ListView).index
+        row = self._cursor_row()
         tab = self._active_tab
-        if idx is None or idx >= len(self._rows) or tab is None:
+        if row is None or tab is None:
             return
-        row = self._rows[idx]
         cid = tab.collection.id
         if row.kind == "item":
             self.post_message(self.ItemSelected(cid, row.key, row.expandable))

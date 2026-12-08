@@ -32,7 +32,7 @@ Python 3.12+ TUI application built on [Textual](https://github.com/Textualize/te
 - **`music_client.py`** — `MusicClient`: async wrapper around osascript, used by the Apple provider.
 - **`library_cache.py`** — `LibraryCache`: SQLite cache (30-day TTL) for albums, tracks, playlists, and fetched lyrics, plus a generic `collection_items` table for provider lists (SiriusXM channels, 24h refresh TTL).
 - **`lyrics.py`** — Fetches time-synced lyrics from lrclib.net, parses LRC format, and detects "gaps" (long silences between lyric lines).
-- **`config.py`** — `AppConfig` (Pydantic Settings): persists user preferences (theme, `siriusxm_credentials_file`) to `~/.config/apple-music-tui/config.json`.
+- **`config.py`** — `AppConfig` (Pydantic Settings): persists user preferences (theme, `siriusxm_credentials_file`, `favorites` keyed by collection id) to `~/.config/apple-music-tui/config.json`. Write changes through `edit_config()`, which re-reads the file first and refuses to save when it couldn't be parsed (so a typo never gets replaced by defaults).
 - **`themes.py`** — Custom Textual themes: `amber-terminal` and `green-terminal` (CRT phosphor styles).
 
 ### Widgets (`widgets/`)
@@ -43,7 +43,7 @@ Each widget is a self-contained Textual component mounted by `app.py`:
 |---|---|
 | `now_playing.py` | Scrolling marquee for track/artist/album |
 | `controls.py` | Play/pause, shuffle/repeat toggles, clickable volume bar |
-| `browser.py` | Tabbed browser, one tab per registered collection, with expandable rows |
+| `browser.py` | Tabbed browser, one tab per registered collection, with expandable rows; favorites (matched by `BrowseItem.name`) are pinned to a section on top |
 | `lyrics_overlay.py` | Full-screen overlay with synchronized lyrics; click a line to seek |
 | `airplay_picker.py` | AirPlay device selection overlay |
 | `status_bar.py` | Status display bar |

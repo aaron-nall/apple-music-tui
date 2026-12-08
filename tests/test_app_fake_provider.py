@@ -6,6 +6,7 @@ containing only in-test fakes, so nothing here touches osascript or the network.
 from __future__ import annotations
 
 import ast
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
@@ -14,7 +15,6 @@ import pytest
 from textual.widgets import Button, ListView, Tabs
 
 from apple_music_tui import app as app_mod
-from apple_music_tui.config import AppConfig
 from apple_music_tui.providers.base import BrowseItem, Capabilities, OutputDevice, PlayerState, RepeatMode
 from apple_music_tui.providers.registry import ProviderRegistry
 from apple_music_tui.widgets.airplay_picker import AirPlayPicker
@@ -93,8 +93,8 @@ class FakeProvider:
 
 
 @pytest.fixture
-def setup(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(app_mod, "load_config", lambda: AppConfig.model_construct(theme="textual-dark"))
+def setup(config_file: Path):
+    # The app reads (and on toggles, writes) a temp config file, never the real one.
     tracks_backend, radio_backend = FakeBackend(FULL), FakeBackend(LIVE)
     books = FakeCollection("fake.books", "Books", tracks_backend, {"b1": ["ch1", "ch2"], "b2": ["x"]})
     radio = FakeCollection("radio.stations", "Stations", radio_backend, {"s1": [], "s2": []})
@@ -244,6 +244,61 @@ async def test_quit_closes_providers(setup) -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
     assert ("aclose",) in tracks.calls and ("aclose",) in radio_backend.calls
+
+
+async def test_favorites_pinned_in_config_order(setup, config_file: Path) -> None:
+    _app, registry, *_ = setup
+    config_file.write_text(json.dumps({"favorites": {"fake.books": ["B2", "gone"]}}), encoding="utf-8")
+    app = app_mod.AppleMusicApp(registry=registry, audio_meter=False)  # reads the config written above
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        # A favorite with no match ("gone") is ignored, not an error.
+        assert _list_labels(app) == ["★ Favorites", "B2", "All Books", "B1"]
+
+
+async def test_f_toggles_favorite_and_saves(setup, config_file: Path) -> None:
+    app, *_ = setup
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        lv = app.query_one(Browser).query_one(ListView)
+        lv.index = 1  # B2
+        await pilot.press("f")
+        await pilot.pause()
+        assert _list_labels(app) == ["★ Favorites", "B2", "All Books", "B1"]
+        assert json.loads(config_file.read_text())["favorites"] == {"fake.books": ["B2"]}
+        assert lv.index == 1  # the cursor followed the item to the top
+
+        await pilot.press("f")
+        await pilot.pause()
+        assert _list_labels(app) == ["B1", "B2"]
+        assert json.loads(config_file.read_text())["favorites"] == {}
+        assert lv.index == 1
+
+
+async def test_cursor_stays_on_its_item_when_list_refreshes(setup) -> None:
+    app, *_ = setup
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        browser = app.query_one(Browser)
+        lv = browser.query_one(ListView)
+        lv.index = 1  # B2
+        browser.set_items("fake.books", [BrowseItem("b0", "B0"), *browser._tab("fake.books").items])
+        await pilot.pause()
+        assert _list_labels(app) == ["B0", "B1", "B2"]
+        assert lv.index == 2
+
+
+async def test_f_on_track_row_favorites_its_parent(setup, config_file: Path) -> None:
+    app, *_ = setup
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.on_browser_item_selected(Browser.ItemSelected("fake.books", "b1", True))
+        await pilot.pause()
+        app.query_one(Browser).query_one(ListView).index = 2  # "  ch2" under B1
+        await pilot.press("f")
+        await pilot.pause()
+        assert json.loads(config_file.read_text())["favorites"] == {"fake.books": ["B1"]}
+        assert _list_labels(app) == ["★ Favorites", "B1", "  ch1", "  ch2", "All Books", "B2"]
 
 
 _UI_FILES = [Path(app_mod.__file__)] + sorted((Path(app_mod.__file__).parent / "widgets").glob("*.py"))

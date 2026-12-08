@@ -50,7 +50,7 @@ class ChannelsCollection:
 
     def _items(self, channels: list[Channel]) -> list[BrowseItem]:
         self._channels = {c.id: c for c in channels}
-        return [BrowseItem(key=c.id, label=channel_label(c), expandable=False) for c in channels]
+        return [BrowseItem(key=c.id, label=channel_label(c), expandable=False, name=c.name) for c in channels]
 
     def cached_items(self) -> list[BrowseItem]:
         """The channel list from the cache, even if due for a refresh."""

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Callable
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -11,7 +12,7 @@ from textual.events import Click
 from textual.widgets import Button, Tabs
 
 from apple_music_tui.audio_meter import AudioMeter, AudioMeterError
-from apple_music_tui.config import load_config
+from apple_music_tui.config import AppConfig, edit_config, load_config
 from apple_music_tui.library_cache import LibraryCache
 from apple_music_tui.lyrics import (
     GAP_SENTINEL, TransientLyricsError, fetch_lyrics, find_current_line,
@@ -69,6 +70,7 @@ class AppleMusicApp(App):
         Binding("plus,equals_sign", "volume_up", "Vol+"),
         Binding("minus", "volume_down", "Vol-"),
         Binding("a", "cycle_sort", "Sort"),
+        Binding("f", "toggle_favorite", "Favorite"),
         Binding("o", "toggle_airplay", "AirPlay"),
         Binding("y", "toggle_lyrics", "Lyrics"),
         Binding("v", "cycle_visualization", "Visualizer"),
@@ -148,7 +150,7 @@ class AppleMusicApp(App):
         with Vertical(id="main-container"):
             yield NowPlaying()
             yield Controls()
-        yield Browser(self.registry.collections)
+        yield Browser(self.registry.collections, self._config.favorites)
         yield StatusBar()
         yield LyricsOverlay()
         yield VisualizationOverlay()
@@ -406,8 +408,25 @@ class AppleMusicApp(App):
         current = themes.index(self.theme) if self.theme in themes else -1
         self.theme = themes[(current + 1) % len(themes)]
         self.notify(f"Theme: {self.theme}", timeout=2)
-        self._config.theme = self.theme
-        self._config.save()
+        self._save_config(lambda c: setattr(c, "theme", self.theme))
+
+    def _save_config(self, change: Callable[[AppConfig], None]) -> None:
+        """Apply ``change`` to the config and save it; warn if it can't be saved."""
+        self._config, saved = edit_config(self._config, change)
+        if not saved:
+            self.notify("Config file couldn't be read; change not saved", severity="warning", timeout=4)
+
+    def action_toggle_favorite(self) -> None:
+        browser = self.query_one(Browser)
+        target = browser.highlighted_item()
+        if target is None:
+            return
+        collection_id, item = target
+        name = item.name
+        self._save_config(lambda c: c.toggle_favorite(collection_id, name))
+        favorites = self._config.favorites.get(collection_id, [])
+        browser.set_favorites(collection_id, favorites)
+        self.notify(f"{'★ Added' if name in favorites else 'Removed'} favorite: {name}", timeout=2)
 
     async def _nudge_volume(self, delta: int) -> None:
         current = self._last_state.volume if self._last_state else 50
@@ -609,6 +628,7 @@ class AppleMusicApp(App):
             "  [b]r[/b]         Cycle repeat (off → all → one)\n"
             "  [b]tab[/b]       Next tab\n"
             "  [b]a[/b]         Cycle sort (e.g. album title / artist)\n"
+            "  [b]f[/b]         Favorite / unfavorite (pinned to the top)\n"
             "  [b]o[/b]         AirPlay output\n"
             "  [b]y[/b]         Lyrics\n"
             "  [b]t[/b]         Cycle theme\n"
