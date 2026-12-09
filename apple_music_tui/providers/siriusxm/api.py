@@ -15,13 +15,23 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass, fields
+from datetime import datetime
 from typing import Any, Protocol
 
 _log = logging.getLogger(__name__)
 
 
+LINEAR = "channel-linear"  # a live broadcast: one continuous HLS stream
+XTRA = "channel-xtra"  # a curated track queue: separate songs, three at a time
+
+
 class SxmApiError(Exception):
     """A failure whose message is safe to show in the UI (never contains secrets)."""
+
+
+def _unavailable(err: Exception) -> SxmApiError:
+    """The UI-safe error for an aiosxm failure (names the error type only)."""
+    return SxmApiError(f"SiriusXM is unavailable ({type(err).__name__})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +43,11 @@ class Channel:
     name: str
     number: int | None = None
     genre: str = ""
+
+    @property
+    def is_xtra(self) -> bool:
+        """An Xtra channel: a queue of songs rather than a live broadcast."""
+        return self.entity_type == XTRA
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the library cache."""
@@ -54,6 +69,18 @@ class NowPlaying:
     is_ad: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class Track:
+    """One song in an Xtra channel's queue."""
+
+    id: str
+    title: str
+    artist: str = ""
+    album: str = ""
+    duration: float | None = None
+    start_offset: float = 0.0  # non-zero for a song already in progress when tuned
+
+
 class SxmApi(Protocol):
     """The subset of SiriusXM the provider needs."""
 
@@ -62,7 +89,7 @@ class SxmApi(Protocol):
         ...
 
     async def channels(self, refresh: bool = False) -> list[Channel]:
-        """Return live channels the account can play."""
+        """Return live and Xtra channels the account can play."""
         ...
 
     async def now_playing(self) -> dict[str, NowPlaying]:
@@ -70,12 +97,47 @@ class SxmApi(Protocol):
         ...
 
     def stream_url(self, channel: Channel) -> str:
-        """A local HLS URL for the channel that a player can open directly."""
+        """A local HLS URL for a live channel that a player can open directly."""
+        ...
+
+    async def xtra_tracks(self, channel: Channel, *, fresh: bool) -> list[Track]:
+        """Songs from an Xtra channel's queue.
+
+        Args:
+            channel: An Xtra channel.
+            fresh: Tune the channel anew (its opening batch) rather than
+                continue the current queue (its next batch, which may repeat
+                songs already returned).
+        """
+        ...
+
+    def track_url(self, channel: Channel, track: Track) -> str:
+        """A local HLS URL for one queued Xtra song."""
+        ...
+
+    async def skip(self, channel: Channel) -> None:
+        """Spend one of the account's rationed forward skips on an Xtra channel.
+
+        Raises:
+            SxmApiError: None are left right now, or SiriusXM refused it.
+        """
         ...
 
     async def close(self) -> None:
         """Stop the proxy and close the session."""
         ...
+
+
+def _out_of_skips(more_skips_at: str | None) -> str:
+    """User-facing message, with the local refill time when SiriusXM gives one."""
+    message = "No skips left on this channel right now"
+    if more_skips_at:
+        try:
+            when = datetime.fromisoformat(more_skips_at.replace("Z", "+00:00")).astimezone()
+            return f"{message}; more at {when:%-I:%M %p}"
+        except ValueError:
+            pass
+    return message
 
 
 def _to_int(value: str | None) -> int | None:
@@ -104,6 +166,7 @@ class AiosxmApi:
         self._client = SxmClient(username, password)
         self._runner: Any = None
         self._base_url = ""
+        self._tuned: set[tuple[str, str]] = set()  # streams aiosxm has tuned (and cached) already
 
     async def connect(self) -> None:
         """Log in, check the subscription, and start the proxy."""
@@ -117,7 +180,7 @@ class AiosxmApi:
         except AuthenticationError as err:
             raise SxmApiError("SiriusXM login failed; check the credentials file") from err
         except SxmError as err:
-            raise SxmApiError(f"SiriusXM is unavailable ({type(err).__name__})") from err
+            raise _unavailable(err) from err
         if not entitled:
             raise SxmApiError("This SiriusXM account has no active subscription")
 
@@ -133,7 +196,7 @@ class AiosxmApi:
         _log.info("SiriusXM stream proxy listening on %s", self._base_url)
 
     async def channels(self, refresh: bool = False) -> list[Channel]:
-        """Live, entitled channels (Xtra track-queue channels are skipped)."""
+        """Entitled live and Xtra channels (other entity types are skipped)."""
         return [
             Channel(
                 id=c.id,
@@ -143,7 +206,7 @@ class AiosxmApi:
                 genre=c.genre or "",
             )
             for c in await self._client.get_channels(refresh=refresh)
-            if c.is_linear and not c.unentitled
+            if c.type in (LINEAR, XTRA) and not c.unentitled
         ]
 
     async def now_playing(self) -> dict[str, NowPlaying]:
@@ -158,6 +221,46 @@ class AiosxmApi:
     def stream_url(self, channel: Channel) -> str:
         """Proxy URL for the channel's live playlist."""
         return f"{self._base_url}/stream/{channel.entity_type}/{channel.id}/playlist.m3u8"
+
+    async def xtra_tracks(self, channel: Channel, *, fresh: bool) -> list[Track]:
+        """The opening batch of a new tune, or the next batch of the current queue."""
+        from aiosxm import SxmError
+
+        key = (channel.entity_type, channel.id)
+        try:
+            # aiosxm tunes a stream when it first creates it, then caches it.
+            stream = await self._client.get_stream(*key)
+            if key not in self._tuned:
+                self._tuned.add(key)
+            elif fresh:
+                await stream.refresh()  # re-tune: a new opening batch
+            tracks = stream.tracks if fresh else await stream.next_tracks()
+        except SxmError as err:
+            raise _unavailable(err) from err
+        return [
+            Track(
+                id=t.id, title=t.title or "", artist=t.artist or "", album=t.album or "",
+                duration=t.duration, start_offset=t.start_offset,
+            )
+            for t in tracks
+            if t.url
+        ]
+
+    def track_url(self, channel: Channel, track: Track) -> str:
+        """Proxy URL for one queued song (the proxy adds auth and the song's key)."""
+        return f"{self._base_url}/stream/{channel.entity_type}/{channel.id}/track/{track.id}/playlist.m3u8"
+
+    async def skip(self, channel: Channel) -> None:
+        """Register a forward skip; raises :class:`SxmApiError` when out of skips."""
+        from aiosxm import SkipNotAllowedError, SxmError
+
+        try:
+            stream = await self._client.get_stream(channel.entity_type, channel.id)
+            await stream.skip(forward=True)
+        except SkipNotAllowedError as err:
+            raise SxmApiError(_out_of_skips(err.more_skips_at)) from err
+        except SxmError as err:
+            raise _unavailable(err) from err
 
     async def close(self) -> None:
         """Stop the proxy, then close the HTTP session."""

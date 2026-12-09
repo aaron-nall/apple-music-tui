@@ -139,6 +139,13 @@ class OutputDevice(TypedDict):
     index: int
 
 
+class PlaybackRefused(Exception):
+    """The source declined an action (e.g. out of skips); the message is user-facing.
+
+    Any :class:`PlaybackBackend` action may raise it; the UI shows it as a notification.
+    """
+
+
 @runtime_checkable
 class PlaybackBackend(Protocol):
     """Transport control for one playback engine.

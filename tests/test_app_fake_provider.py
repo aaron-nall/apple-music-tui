@@ -15,7 +15,14 @@ import pytest
 from textual.widgets import Button, ListView, Tabs
 
 from apple_music_tui import app as app_mod
-from apple_music_tui.providers.base import BrowseItem, Capabilities, OutputDevice, PlayerState, RepeatMode
+from apple_music_tui.providers.base import (
+    BrowseItem,
+    Capabilities,
+    OutputDevice,
+    PlaybackRefused,
+    PlayerState,
+    RepeatMode,
+)
 from apple_music_tui.providers.registry import ProviderRegistry
 from apple_music_tui.widgets.airplay_picker import AirPlayPicker
 from apple_music_tui.widgets.browser import Browser
@@ -299,6 +306,23 @@ async def test_f_on_track_row_favorites_its_parent(setup, config_file: Path) -> 
         await pilot.pause()
         assert json.loads(config_file.read_text())["favorites"] == {"fake.books": ["B1"]}
         assert _list_labels(app) == ["★ Favorites", "B1", "  ch1", "  ch2", "All Books", "B2"]
+
+
+async def test_refused_skip_is_a_notification(setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, _registry, _b, _r, tracks, _ = setup
+
+    async def refuse() -> None:
+        raise PlaybackRefused("No skips left on this channel right now")
+
+    tracks.next_track = refuse
+    notes: list[str] = []
+    monkeypatch.setattr(app, "notify", lambda message, **_kw: notes.append(message))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("l")
+        await pilot.pause()
+        assert notes == ["No skips left on this channel right now"]
+        assert app.is_running
 
 
 _UI_FILES = [Path(app_mod.__file__)] + sorted((Path(app_mod.__file__).parent / "widgets").glob("*.py"))

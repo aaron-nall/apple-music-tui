@@ -1,4 +1,4 @@
-"""The SiriusXM channel list: one tab, sortable by number, name, or category."""
+"""SiriusXM channel lists: live and Xtra tabs, sortable by number, name, or category."""
 from __future__ import annotations
 
 import logging
@@ -29,21 +29,33 @@ def channel_label(channel: Channel) -> str:
 
 
 class ChannelsCollection:
-    """Live channels; selecting one tunes to it."""
+    """Channels of one kind (live or Xtra); selecting one tunes to it."""
 
-    id = "siriusxm.channels"
-    title = "SiriusXM"
     sort_modes: Sequence[str] = ("number", "name", "category")
 
-    def __init__(self, backend: SiriusXMBackend, cache: LibraryCache | None) -> None:
+    def __init__(
+        self,
+        backend: SiriusXMBackend,
+        cache: LibraryCache | None,
+        *,
+        collection_id: str,
+        title: str,
+        entity_type: str,
+    ) -> None:
         """Create the collection.
 
         Args:
             backend: The SiriusXM backend.
             cache: Library cache for the channel list, or None.
+            collection_id: Tab id (also the cache and favorites key).
+            title: Tab title.
+            entity_type: Which channels this tab lists.
         """
+        self.id = collection_id
+        self.title = title
         self.backend = backend
         self._cache = cache
+        self._entity_type = entity_type
         self._channels: dict[str, Channel] = {}
         self._last_attempt = float("-inf")
         self.status_message: str | None = "Signing in to SiriusXM…"
@@ -73,7 +85,9 @@ class ChannelsCollection:
             return []
         self._last_attempt = time.monotonic()
         try:
-            channels = await api.channels(refresh=force)
+            # One lineup feeds both tabs. aiosxm caches it, so each tab asking
+            # doesn't walk it again; a forced sync re-walks it once, in the provider.
+            channels = [c for c in await api.channels() if c.entity_type == self._entity_type]
         except Exception:
             _log.warning("SiriusXM channel list fetch failed", exc_info=True)
             return []

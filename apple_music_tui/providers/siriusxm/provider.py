@@ -9,7 +9,7 @@ from typing import Awaitable, Callable
 from apple_music_tui.config import AppConfig
 from apple_music_tui.library_cache import LibraryCache
 from apple_music_tui.providers.base import ProgressCallback
-from apple_music_tui.providers.siriusxm.api import SxmApi, SxmApiError
+from apple_music_tui.providers.siriusxm.api import LINEAR, XTRA, SxmApi, SxmApiError
 from apple_music_tui.providers.siriusxm.backend import SiriusXMBackend
 from apple_music_tui.providers.siriusxm.collections import ChannelsCollection
 from apple_music_tui.providers.siriusxm.credentials import CredentialsError, load_credentials
@@ -29,7 +29,7 @@ def _aiosxm_api(username: str, password: str) -> SxmApi:
 
 
 class SiriusXMProvider:
-    """SiriusXM live radio."""
+    """SiriusXM: live channels and Xtra song-queue channels, one tab each."""
 
     id = "siriusxm"
     name = "SiriusXM"
@@ -56,8 +56,14 @@ class SiriusXMProvider:
         self._api_factory = api_factory
         self._load_creds = load_creds
         self.backend = SiriusXMBackend(player or MpvPlayer())
-        self.channels = ChannelsCollection(self.backend, cache)
-        self.collections = (self.channels,)
+        self.channels = ChannelsCollection(
+            self.backend, cache, collection_id="siriusxm.channels", title="SiriusXM", entity_type=LINEAR,
+        )
+        # Curated song queues: skips, a progress bar, and synced lyrics.
+        self.xtra = ChannelsCollection(
+            self.backend, cache, collection_id="siriusxm.xtra", title="SiriusXM Xtra", entity_type=XTRA,
+        )
+        self.collections = (self.channels, self.xtra)
 
     @classmethod
     def from_config(cls, config: AppConfig, cache: LibraryCache | None) -> SiriusXMProvider | None:
@@ -73,15 +79,19 @@ class SiriusXMProvider:
             api = await asyncio.to_thread(self._api_factory, username, password)
             await api.connect()
         except (CredentialsError, SxmApiError) as err:
-            self.channels.status_message = str(err)
+            self._set_status(str(err))
             return
         except Exception:
             # Deliberately not formatting the exception: it could echo request data.
             _log.exception("SiriusXM start failed")
-            self.channels.status_message = "SiriusXM is unavailable (see log for details)"
+            self._set_status("SiriusXM is unavailable (see log for details)")
             return
         self.backend.api = api
-        self.channels.status_message = None
+        self._set_status(None)
+
+    def _set_status(self, message: str | None) -> None:
+        for collection in self.collections:
+            collection.status_message = message
 
     async def sync(
         self,
@@ -90,12 +100,19 @@ class SiriusXMProvider:
         progress: ProgressCallback | None = None,
         on_updated: Callable[[str], None] | None = None,
     ) -> None:
-        """Refresh the channel lineup when the cached one is stale (or forced)."""
-        items = await self.channels.refresh(force=force)
-        if progress:
-            progress(f"siriusxm: {len(items)} channels fetched" if items else "siriusxm: channel list fresh")
-        if items and on_updated:
-            on_updated(self.channels.id)
+        """Refresh the channel lineups when the cached ones are stale (or forced)."""
+        api = self.backend.api
+        if force and api is not None:
+            try:
+                await api.channels(refresh=True)  # re-walk the lineup once; each tab then reads it
+            except Exception:
+                _log.warning("SiriusXM channel list fetch failed", exc_info=True)
+        for collection in self.collections:
+            items = await collection.refresh(force=force)
+            if progress:
+                progress(f"{collection.id}: {len(items)} channels fetched" if items else f"{collection.id}: fresh")
+            if items and on_updated:
+                on_updated(collection.id)
 
     async def aclose(self) -> None:
         """Quit mpv, stop the proxy, close the session."""

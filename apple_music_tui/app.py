@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Callable
+from typing import Awaitable, Callable
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -19,7 +19,7 @@ from apple_music_tui.lyrics import (
     insert_gap_lines, parse_lrc,
 )
 from apple_music_tui.providers.base import (
-    Capabilities, Collection, PlaybackBackend, PlayerState, Provider, RepeatMode,
+    Capabilities, Collection, PlaybackBackend, PlaybackRefused, PlayerState, Provider, RepeatMode,
 )
 from apple_music_tui.providers.registry import ProviderRegistry, build_default_registry
 from apple_music_tui.themes import CUSTOM_THEMES
@@ -374,25 +374,33 @@ class AppleMusicApp(App):
 
     # --- transport actions ---
 
+    async def _act(self, capability: str | None, action: Callable[[PlaybackBackend], Awaitable[None]]) -> None:
+        """Run ``action`` on the active backend if it has ``capability``.
+
+        A :class:`PlaybackRefused` (e.g. out of rationed skips) becomes a notification.
+        """
+        if backend := self._backend_for(capability):
+            try:
+                await action(backend)
+            except PlaybackRefused as err:
+                self.notify(str(err), severity="warning", timeout=4)
+
     async def action_play_pause(self) -> None:
-        if backend := self._backend_for():
-            await backend.play_pause()
+        await self._act(None, lambda b: b.play_pause())
 
     async def action_next_track(self) -> None:
-        if backend := self._backend_for("can_skip"):
-            await backend.next_track()
+        await self._act("can_skip", lambda b: b.next_track())
 
     async def action_previous_track(self) -> None:
-        if backend := self._backend_for("can_skip"):
-            await backend.previous_track()
+        await self._act("can_skip", lambda b: b.previous_track())
 
     async def action_toggle_shuffle(self) -> None:
-        if backend := self._backend_for("supports_shuffle_repeat"):
-            await backend.set_shuffle(not (self._last_state.shuffle if self._last_state else False))
+        shuffle = self._last_state.shuffle if self._last_state else False
+        await self._act("supports_shuffle_repeat", lambda b: b.set_shuffle(not shuffle))
 
     async def action_cycle_repeat(self) -> None:
-        if backend := self._backend_for("supports_shuffle_repeat"):
-            await backend.set_repeat(_NEXT_REPEAT[self._last_state.repeat if self._last_state else "off"])
+        mode = _NEXT_REPEAT[self._last_state.repeat if self._last_state else "off"]
+        await self._act("supports_shuffle_repeat", lambda b: b.set_repeat(mode))
 
     def action_next_tab(self) -> None:
         self.query_one(Browser).next_tab()
@@ -430,8 +438,7 @@ class AppleMusicApp(App):
 
     async def _nudge_volume(self, delta: int) -> None:
         current = self._last_state.volume if self._last_state else 50
-        if backend := self._backend_for():
-            await backend.set_volume(max(0, min(100, current + delta)))
+        await self._act(None, lambda b: b.set_volume(max(0, min(100, current + delta))))
 
     async def action_volume_up(self) -> None:
         await self._nudge_volume(5)
@@ -613,8 +620,7 @@ class AppleMusicApp(App):
         await self._refresh_output_devices()
 
     async def on_air_play_picker_device_toggled(self, message: AirPlayPicker.DeviceToggled) -> None:
-        if backend := self._backend_for("supports_airplay"):
-            await backend.set_output_device(message.device_index, message.selected)
+        await self._act("supports_airplay", lambda b: b.set_output_device(message.device_index, message.selected))
         await self._refresh_output_devices()
 
     def action_show_help(self) -> None:
@@ -673,14 +679,12 @@ class AppleMusicApp(App):
             self.screen.set_focus(None)
 
     async def on_lyrics_overlay_lyric_line_clicked(self, message: LyricsOverlay.LyricLineClicked) -> None:
-        backend = self._backend_for("can_seek")
-        if backend and self._lyrics_synced and self._parsed_lyrics is not None:
-            await backend.seek(self._parsed_lyrics[message.line_index][0])
+        if self._lyrics_synced and self._parsed_lyrics is not None:
+            position = self._parsed_lyrics[message.line_index][0]
+            await self._act("can_seek", lambda b: b.seek(position))
 
     async def on_now_playing_seek_request(self, message: NowPlaying.SeekRequest) -> None:
-        if backend := self._backend_for("can_seek"):
-            await backend.seek(message.position)
+        await self._act("can_seek", lambda b: b.seek(message.position))
 
     async def on_volume_bar_volume_set_request(self, message: VolumeBar.VolumeSetRequest) -> None:
-        if backend := self._backend_for():
-            await backend.set_volume(message.level)
+        await self._act(None, lambda b: b.set_volume(message.level))

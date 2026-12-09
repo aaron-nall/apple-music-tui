@@ -94,7 +94,7 @@ class MpvPlayer:
             finally:
                 theirs.close()  # mpv holds its own copy now
             reader, self._writer = await asyncio.open_unix_connection(sock=ours)
-            self._props = {"idle-active": True, "pause": False}
+            self._props = {"idle-active": True, "pause": False, "playlist-pos": -1}
             self._read_task = asyncio.create_task(self._read_loop(reader))
             for observe_id, prop in enumerate(self._props, start=1):
                 self._send({"command": ["observe_property", observe_id, prop]})
@@ -148,10 +148,45 @@ class MpvPlayer:
         assert self._writer is not None
         self._writer.write(json.dumps(msg).encode() + b"\n")
 
-    async def load(self, url: str) -> None:
-        """Replace whatever is playing with ``url`` and play it."""
-        await self.command("loadfile", url, "replace")
+    async def load(self, url: str, *, start: float = 0.0) -> None:
+        """Replace the whole playlist with ``url`` and play it.
+
+        Args:
+            url: What to play.
+            start: Seconds into it to start.
+        """
+        if start > 0:
+            await self.command("loadfile", url, "replace", -1, f"start={start:.3f}")
+        else:
+            await self.command("loadfile", url, "replace")
         await self.command("set_property", "pause", False)
+
+    async def append(self, url: str) -> None:
+        """Add ``url`` to the end of the playlist, starting it if mpv has run dry."""
+        await self.command("loadfile", url, "append-play")
+
+    async def next(self) -> None:
+        """Move to the next playlist entry."""
+        if self.running:
+            await self.command("playlist-next", "force")
+
+    async def seek(self, seconds: float) -> None:
+        """Seek to an absolute position in the current entry."""
+        if self.running:
+            await self.command("seek", seconds, "absolute")
+
+    async def position(self) -> float | None:
+        """Seconds into the current entry, or None when nothing is loaded."""
+        if not self.running:
+            return None
+        value = await self.command("get_property", "time-pos")
+        return float(value) if isinstance(value, (int, float)) else None
+
+    @property
+    def playlist_pos(self) -> int:
+        """Index of the current playlist entry (-1 when none)."""
+        pos = self._props.get("playlist-pos")
+        return pos if isinstance(pos, int) and self.running else -1
 
     async def set_pause(self, paused: bool) -> None:
         """Pause or unpause (no-op when mpv isn't running)."""
